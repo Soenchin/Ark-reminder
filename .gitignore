@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+.env
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local runtime data
+data/*.json
+!data/.gitkeep
+logs/*
+!logs/.gitkeep
+
+# Probe / temp
+prts_*.json
+*.log
+.DS_Store
+Thumbs.db
