@@ -75,6 +75,68 @@ pip install -e .
 - 授权码进 Windows 凭据管理器（`Arkreminder.QQSMTP`）
 - 日志、异常、JSON 输出中绝不出现授权码
 
+## 🔌 高级：接入 WorkBuddy / MCP
+
+普通用户可以完全忽略本节。MCP 是**可选**入口：不改 GUI、邮件和 Windows 计划任务。
+
+### 安装 MCP 可选依赖
+
+```bat
+py -3 -m pip install --user -e ".[mcp]"
+```
+
+### 启动方式
+
+```bat
+py -3 -m arkreminder.mcp_server
+```
+
+或安装后的入口：
+
+```bat
+arkreminder-mcp
+```
+
+### WorkBuddy MCP 配置示例
+
+把路径换成你的 Python 与项目目录：
+
+```json
+{
+  "arkreminder": {
+    "command": "C:\\Path\\To\\Python\\python.exe",
+    "args": ["-m", "arkreminder.mcp_server"],
+    "cwd": "C:\\Path\\To\\Arkreminder"
+  }
+}
+```
+
+### 提供的工具
+
+| 工具 | 作用 |
+|------|------|
+| `arkreminder_get_due_reminders` | 同步 PRTS、认领当前到期提醒 |
+| `arkreminder_acknowledge_delivery` | 报告微信/外部渠道投递成功或失败 |
+| `arkreminder_status` | 只读状态：活动、待发送、已认领 |
+
+### WorkBuddy 定时任务提示词示例
+
+```text
+调用 arkreminder_get_due_reminders。
+若 due_reminders 为空，不发送任何消息。
+若有提醒，逐条原样发送到已绑定的微信会话。
+每条发送成功后，立刻调用 arkreminder_acknowledge_delivery，
+传入对应 reminder_id、claim_token 和 success=true。
+若发送失败，调用 acknowledge，success=false，并说明原因。
+```
+
+### 限制
+
+- MCP **不会自动推消息**；仍需 WorkBuddy 自己的 scheduler 定期运行。
+- Arkreminder **不保存**微信账号、Bot Token 或联系人 ID。
+- 若 WorkBuddy/Bot 离线且未 ACK，认领会在约 30 分钟后超时并重新进入待发送。
+- 初版建议邮件 `SendNext` 与 WorkBuddy 二选一，不要同时抢同一条提醒。
+
 ## 📡 数据来源
 
 通过 PRTS Wiki 的 Semantic MediaWiki API (`action=ask`) 获取结构化活动数据，不抓网页、不 OCR。

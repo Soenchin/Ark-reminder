@@ -21,13 +21,13 @@ from .credentials import (
 from .mailer import MailError
 from .prts import PrtsError, format_activities
 from .service import (
+    get_status_payload,
     preview_sync_text,
     refresh_send_next_task,
     run_test_mail,
     send_due_reminders,
     sync_from_prts,
 )
-from .state import load_state
 from .tasks import (
     TaskError,
     disable_tasks,
@@ -212,56 +212,45 @@ def cmd_send_next(args: argparse.Namespace) -> int:
 
 
 def cmd_status(args: argparse.Namespace) -> int:
-    config = load_config()
-    state = load_state()
-    pending = state.pending_reminders()
-    payload = {
-        "smtp_account": config.smtp_account,
-        "recipient": config.effective_recipient(),
-        "password": password_status_text(),
-        "reminder_rules": [r.to_dict() for r in config.reminder_rules],
-        "pending_count": len(pending),
-        "next": None,
-        "last_sync_at": state.last_sync.fetched_at.isoformat() if state.last_sync else None,
-        "activities": [a.to_dict() for a in state.last_sync.activities]
-        if state.last_sync
-        else [],
-        "pending": [r.to_dict() for r in pending[:20]],
-    }
-    nxt = state.next_pending()
-    if nxt:
-        payload["next"] = {
-            "id": nxt.id,
-            "send_at": nxt.send_at.isoformat(),
-            "activity_page": nxt.activity_page,
-            "kind": nxt.kind,
-        }
+    payload = get_status_payload()
 
     if args.as_json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
 
-    print(f"发件邮箱: {config.smtp_account or '（未设置）'}")
-    print(f"接收邮箱: {config.effective_recipient() or '（未设置）'}")
-    print(f"授权码: {password_status_text()}")
-    if config.reminder_rules:
+    print(f"发件邮箱: {payload['smtp_account'] or '（未设置）'}")
+    print(f"接收邮箱: {payload['recipient'] or '（未设置）'}")
+    print(f"授权码: {payload['password']}")
+    rules = payload.get("reminder_rules") or []
+    if rules:
         print("提醒规则:")
-        for r in config.reminder_rules:
-            name = r.activity_name or "全部活动"
-            kind = "关卡" if r.reminder_type == "stage" else "商店"
-            print(f"  · {name} [{kind}] 结束前 {r.offset.label_zh()} 提醒")
+        for r in rules:
+            name = r.get("activity_name") or "全部活动"
+            kind = "关卡" if r.get("reminder_type") == "stage" else "商店"
+            offset = r.get("offset") or {}
+            unit = "小时" if offset.get("unit") == "hour" else "天"
+            print(f"  · {name} [{kind}] 结束前 {offset.get('value')}{unit} 提醒")
     else:
         print("提醒规则: （无）")
     print(f"最近同步: {payload['last_sync_at'] or '（尚未同步）'}")
-    print(f"待发送: {len(pending)}")
+    print(f"待发送: {payload['pending_count']}")
+    print(f"已认领: {payload['claimed_count']}")
     if payload["next"]:
         n = payload["next"]
         print(f"下一封: {n['send_at']} | {n['activity_page']} | {n['id']}")
+    pending = payload.get("pending") or []
     if pending:
         print("待发送列表（最多 10 条）:")
         for r in pending[:10]:
             print(
-                f"  - {r.send_at.isoformat()} | {r.kind} | {r.activity_page} | {r.id}"
+                f"  - {r['send_at']} | {r['kind']} | {r['activity_page']} | {r['id']}"
+            )
+    claimed = payload.get("claimed") or []
+    if claimed:
+        print("已认领列表（最多 10 条）:")
+        for r in claimed[:10]:
+            print(
+                f"  - {r['send_at']} | {r['kind']} | {r['activity_page']} | {r['id']}"
             )
     return 0
 

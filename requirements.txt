@@ -1,1 +1,2 @@
 keyring>=25.0.0
+filelock>=3.13.0

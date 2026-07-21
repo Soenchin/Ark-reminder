@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import json
+import secrets
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-from .models import Activity, SyncResult
+from .models import SyncResult
 from .paths import STATE_PATH, ensure_runtime_dirs
 from .prts import CST
 
 DeadlineKind = Literal["stage", "exchange"]
-ReminderStatus = Literal["pending", "sent", "skipped"]
+ReminderStatus = Literal["pending", "claimed", "sent", "skipped"]
+
+CLAIM_TTL = timedelta(minutes=30)
 
 
 @dataclass(slots=True)
@@ -32,6 +35,10 @@ class Reminder:
     activity_url: str | None = None
     sent_at: datetime | None = None
     skip_reason: str | None = None
+    claimed_at: datetime | None = None
+    claim_token: str | None = None
+    claim_channel: str | None = None
+    last_delivery_error: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -47,6 +54,10 @@ class Reminder:
             "activity_url": self.activity_url,
             "sent_at": self.sent_at.isoformat() if self.sent_at else None,
             "skip_reason": self.skip_reason,
+            "claimed_at": self.claimed_at.isoformat() if self.claimed_at else None,
+            "claim_token": self.claim_token,
+            "claim_channel": self.claim_channel,
+            "last_delivery_error": self.last_delivery_error,
         }
 
     @classmethod
@@ -72,7 +83,35 @@ class Reminder:
             activity_url=data.get("activity_url"),
             sent_at=parse_dt(data.get("sent_at")),
             skip_reason=data.get("skip_reason"),
+            claimed_at=parse_dt(data.get("claimed_at")),
+            claim_token=data.get("claim_token"),
+            claim_channel=data.get("claim_channel"),
+            last_delivery_error=data.get("last_delivery_error"),
         )
+
+    def clear_claim(self) -> None:
+        self.claimed_at = None
+        self.claim_token = None
+        self.claim_channel = None
+
+    def claim(self, channel: str, when: datetime | None = None) -> str:
+        when = when or datetime.now(CST)
+        token = secrets.token_urlsafe(24)
+        self.status = "claimed"
+        self.claimed_at = when
+        self.claim_token = token
+        self.claim_channel = channel
+        self.last_delivery_error = None
+        return token
+
+    def is_claim_expired(self, now: datetime | None = None, ttl: timedelta = CLAIM_TTL) -> bool:
+        if self.status != "claimed" or self.claimed_at is None:
+            return False
+        now = now or datetime.now(CST)
+        claimed_at = self.claimed_at
+        if claimed_at.tzinfo is None:
+            claimed_at = claimed_at.replace(tzinfo=CST)
+        return now - claimed_at.astimezone(CST) >= ttl
 
 
 @dataclass(slots=True)
@@ -110,6 +149,12 @@ class AppState:
         out.sort(key=lambda r: (r.send_at, r.id))
         return out
 
+    def claimed_reminders(self, now: datetime | None = None) -> list[Reminder]:
+        del now  # 接口统一，当前不按时间过滤
+        out = [r for r in self.reminders if r.status == "claimed" and r.id not in self.sent]
+        out.sort(key=lambda r: (r.send_at, r.id))
+        return out
+
     def next_pending(self, now: datetime | None = None) -> Reminder | None:
         pending = self.pending_reminders(now)
         return pending[0] if pending else None
@@ -118,6 +163,23 @@ class AppState:
         now = now or datetime.now(CST)
         return [r for r in self.pending_reminders(now) if r.send_at <= now]
 
+    def get_reminder(self, reminder_id: str) -> Reminder | None:
+        for r in self.reminders:
+            if r.id == reminder_id:
+                return r
+        return None
+
+    def expire_claims(self, now: datetime | None = None, ttl: timedelta = CLAIM_TTL) -> int:
+        """把超时 claim 退回 pending。返回回收条数。"""
+        now = now or datetime.now(CST)
+        recovered = 0
+        for r in self.reminders:
+            if r.is_claim_expired(now=now, ttl=ttl):
+                r.status = "pending"
+                r.clear_claim()
+                recovered += 1
+        return recovered
+
     def mark_sent(self, reminder_id: str, when: datetime | None = None) -> None:
         when = when or datetime.now(CST)
         self.sent[reminder_id] = when.isoformat()
@@ -125,6 +187,7 @@ class AppState:
             if r.id == reminder_id:
                 r.status = "sent"
                 r.sent_at = when
+                r.clear_claim()
                 break
 
     def mark_skipped(self, reminder_id: str, reason: str) -> None:
@@ -132,6 +195,7 @@ class AppState:
             if r.id == reminder_id:
                 r.status = "skipped"
                 r.skip_reason = reason
+                r.clear_claim()
                 break
 
     def cleanup(self, keep_days: int = 90, now: datetime | None = None) -> int:
@@ -142,7 +206,7 @@ class AppState:
 
         kept: list[Reminder] = []
         for r in self.reminders:
-            if r.status == "pending":
+            if r.status in ("pending", "claimed"):
                 kept.append(r)
                 continue
             ref = r.sent_at or r.deadline

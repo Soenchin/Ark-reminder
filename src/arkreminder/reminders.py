@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from .config import AppConfig, ReminderRule
+from .config import AppConfig
 from .models import Activity, SyncResult
 from .prts import CST
 from .state import AppState, Reminder, make_reminder_id
@@ -16,7 +16,7 @@ def generate_reminders_for_activity(
     now: datetime | None = None,
 ) -> list[Reminder]:
     """为单个活动生成提醒（不含已过期发送点）。
-    
+
     遍历 config.reminder_rules，匹配 activity_name（空字符串=全部活动）。
     """
     now = _ensure_tz(now or datetime.now(CST))
@@ -68,6 +68,7 @@ def merge_reminders_into_state(
 
     规则：
     - 已 sent / 在 sent 索引里的 ID 永不重建为 pending
+    - claimed 期间不改写发送计划，避免破坏 token 认领
     - 活动时间变更时，更新仍 pending 的 send_at / deadline
     - 活动消失且提醒仍 pending：保留到截止后清理，不强删
     """
@@ -129,66 +130,6 @@ def merge_reminders_into_state(
         "cleaned": cleaned,
         "pending": len(state.pending_reminders(now)),
     }
-
-
-def build_email(reminder: Reminder, now: datetime | None = None) -> tuple[str, str]:
-    """生成邮件主题与正文。"""
-    now = _ensure_tz(now or datetime.now(CST))
-    remain = reminder.deadline - now
-    remain_text = _format_remain(remain)
-    types = "、".join(reminder.activity_types) if reminder.activity_types else "活动"
-    page = reminder.activity_page
-    deadline_text = reminder.deadline.astimezone(CST).strftime("%Y-%m-%d %H:%M")
-
-    if reminder.kind == "stage":
-        subject = f"【明日方舟】「{page}」活动关卡将在 {_offset_zh(reminder)}后结束"
-        body = (
-            f"活动：{types}「{page}」\n"
-            f"关卡结束：{deadline_text}\n"
-            f"剩余：{remain_text}\n"
-            f"\n"
-            f"没有打完的关、活动任务和首通奖励，建议现在开始收尾。\n"
-        )
-    else:
-        subject = f"【明日方舟】「{page}」兑换商店还剩 {_offset_zh(reminder)}关闭"
-        body = (
-            f"活动：{types}「{page}」\n"
-            f"兑换截止：{deadline_text}\n"
-            f"剩余：{remain_text}\n"
-            f"\n"
-            f"关卡可能已经结束，但活动货币还可以兑换。\n"
-            f"请确认商店、任务奖励和活动道具已处理。\n"
-        )
-
-    if reminder.activity_url:
-        body += f"\nPRTS：{reminder.activity_url}\n"
-
-    body += (
-        f"\n---\n"
-        f"提醒 ID：{reminder.id}\n"
-        f"计划发送：{reminder.send_at.astimezone(CST).strftime('%Y-%m-%d %H:%M')}\n"
-        f"本邮件由 Arkreminder 自动发送。\n"
-    )
-    return subject, body
-
-
-def _offset_zh(reminder: Reminder) -> str:
-    if reminder.offset_hours % 24 == 0:
-        days = reminder.offset_hours // 24
-        return f"{days} 天"
-    return f"{reminder.offset_hours} 小时"
-
-
-def _format_remain(delta: timedelta) -> str:
-    total = int(delta.total_seconds())
-    if total < 0:
-        return "已过期"
-    hours, rem = divmod(total, 3600)
-    minutes = rem // 60
-    if hours >= 48:
-        days, hours = divmod(hours, 24)
-        return f"{days} 天 {hours} 小时 {minutes} 分"
-    return f"{hours} 小时 {minutes} 分"
 
 
 def _ensure_tz(value: datetime) -> datetime:
