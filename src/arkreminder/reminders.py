@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from .config import AppConfig, ReminderOffset
+from .config import AppConfig, ReminderRule
 from .models import Activity, SyncResult
 from .prts import CST
-from .state import AppState, DeadlineKind, Reminder, make_reminder_id
+from .state import AppState, Reminder, make_reminder_id
 
 
 def generate_reminders_for_activity(
@@ -15,42 +15,46 @@ def generate_reminders_for_activity(
     config: AppConfig,
     now: datetime | None = None,
 ) -> list[Reminder]:
-    """为单个活动生成提醒（不含已过期发送点）。"""
+    """为单个活动生成提醒（不含已过期发送点）。
+    
+    遍历 config.reminder_rules，匹配 activity_name（空字符串=全部活动）。
+    """
     now = _ensure_tz(now or datetime.now(CST))
     out: list[Reminder] = []
 
-    pairs: list[tuple[DeadlineKind, datetime | None, list[ReminderOffset]]] = [
-        ("stage", activity.stage_end, config.stage_offsets),
-        ("exchange", activity.exchange_end, config.exchange_offsets),
-    ]
+    for rule in config.reminder_rules:
+        # 活动名匹配：空字符串 = 全部活动通配
+        if rule.activity_name and rule.activity_name != activity.page:
+            continue
 
-    for kind, deadline, offsets in pairs:
+        kind = rule.reminder_type
+        deadline = activity.stage_end if kind == "stage" else activity.exchange_end
         if deadline is None:
             continue
         deadline = _ensure_tz(deadline)
-        # 截止时间本身已过，不再生成
         if deadline <= now:
             continue
-        for offset in offsets:
-            send_at = deadline - timedelta(hours=offset.hours)
-            # 发送点已过：不补历史轰炸；由“错过计划尽快运行”处理仍有效的 due 项
-            if send_at <= now:
-                continue
-            rid = make_reminder_id(activity.page, kind, offset.key)
-            out.append(
-                Reminder(
-                    id=rid,
-                    activity_page=activity.page,
-                    kind=kind,
-                    offset_key=offset.key,
-                    offset_hours=offset.hours,
-                    deadline=deadline,
-                    send_at=send_at,
-                    status="pending",
-                    activity_types=list(activity.types),
-                    activity_url=activity.url,
-                )
+
+        offset = rule.offset
+        send_at = deadline - timedelta(hours=offset.hours)
+        if send_at <= now:
+            continue
+
+        rid = make_reminder_id(activity.page, kind, offset.key)
+        out.append(
+            Reminder(
+                id=rid,
+                activity_page=activity.page,
+                kind=kind,
+                offset_key=offset.key,
+                offset_hours=offset.hours,
+                deadline=deadline,
+                send_at=send_at,
+                status="pending",
+                activity_types=list(activity.types),
+                activity_url=activity.url,
             )
+        )
     return out
 
 

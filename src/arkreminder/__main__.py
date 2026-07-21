@@ -219,8 +219,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         "smtp_account": config.smtp_account,
         "recipient": config.effective_recipient(),
         "password": password_status_text(),
-        "stage_offsets": [o.to_dict() for o in config.stage_offsets],
-        "exchange_offsets": [o.to_dict() for o in config.exchange_offsets],
+        "reminder_rules": [r.to_dict() for r in config.reminder_rules],
         "pending_count": len(pending),
         "next": None,
         "last_sync_at": state.last_sync.fetched_at.isoformat() if state.last_sync else None,
@@ -245,10 +244,14 @@ def cmd_status(args: argparse.Namespace) -> int:
     print(f"发件邮箱: {config.smtp_account or '（未设置）'}")
     print(f"接收邮箱: {config.effective_recipient() or '（未设置）'}")
     print(f"授权码: {password_status_text()}")
-    stage_text = ", ".join(o.label_zh() for o in config.stage_offsets) or "（无）"
-    exchange_text = ", ".join(o.label_zh() for o in config.exchange_offsets) or "（无）"
-    print(f"关卡提醒: {stage_text}")
-    print(f"兑换提醒: {exchange_text}")
+    if config.reminder_rules:
+        print("提醒规则:")
+        for r in config.reminder_rules:
+            name = r.activity_name or "全部活动"
+            kind = "关卡" if r.reminder_type == "stage" else "商店"
+            print(f"  · {name} [{kind}] 结束前 {r.offset.label_zh()} 提醒")
+    else:
+        print("提醒规则: （无）")
     print(f"最近同步: {payload['last_sync_at'] or '（尚未同步）'}")
     print(f"待发送: {len(pending)}")
     if payload["next"]:

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import threading
 import tkinter as tk
+import webbrowser
 from tkinter import messagebox, ttk
 from typing import Callable
 
-from .config import AppConfig, ReminderOffset, TimeUnit, load_config, save_config
+from .config import AppConfig, ReminderOffset, ReminderRule, TimeUnit, load_config, save_config
 from .credentials import (
     CredentialError,
     delete_smtp_password,
@@ -16,7 +17,7 @@ from .credentials import (
     set_smtp_password,
 )
 from .mailer import MailError
-from .prts import PrtsError
+from .prts import PrtsClient, PrtsError
 from .service import preview_sync_text, refresh_send_next_task, run_test_mail, sync_from_prts
 from .tasks import (
     TaskError,
@@ -25,6 +26,15 @@ from .tasks import (
     list_tasks,
     uninstall_tasks,
 )
+
+QQ_MAIL_SECURITY_URL = (
+    "https://wx.mail.qq.com/account/index"
+    "?sid=zUJ1cowONFku41N6AIR2QgAA"
+    "#/?tab=safety&r=1784596262515"
+)
+
+REMINDER_TYPE_OPTIONS = ["关卡", "商店"]
+UNIT_OPTIONS = ["天", "小时"]
 
 
 class SettingsApp(ttk.Frame):
@@ -42,12 +52,14 @@ class SettingsApp(ttk.Frame):
         self.password_status_var = tk.StringVar(value=password_status_text())
         self.status_var = tk.StringVar(value="就绪")
 
-        self.stage_rows: list[_OffsetRow] = []
-        self.exchange_rows: list[_OffsetRow] = []
+        self._rule_rows: list[_RuleRow] = []
+        self._activity_names: list[str] = ["全部活动"]
 
         self._build()
-        self._load_offsets()
+        self._load_rules()
         self._refresh_task_status()
+
+    # ── 构建界面 ──────────────────────────────────────────────
 
     def _build(self) -> None:
         title = ttk.Label(
@@ -63,29 +75,32 @@ class SettingsApp(ttk.Frame):
             foreground="#555",
         ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(0, 10))
 
-        # 关卡提醒
-        stage_box = ttk.LabelFrame(self, text="活动关卡结束前提醒", padding=8)
-        stage_box.grid(row=2, column=0, columnspan=3, sticky="ew", pady=4)
-        self.stage_container = ttk.Frame(stage_box)
-        self.stage_container.pack(fill="x")
-        ttk.Button(
-            stage_box, text="+ 添加提醒", command=lambda: self._add_row("stage")
-        ).pack(anchor="e", pady=(6, 0))
+        # ── 活动提醒规则 ──
+        rules_box = ttk.LabelFrame(self, text="活动提醒规则", padding=8)
+        rules_box.grid(row=2, column=0, columnspan=3, sticky="ew", pady=4)
+        rules_box.columnconfigure(0, weight=1)
 
-        # 兑换提醒
-        exchange_box = ttk.LabelFrame(self, text="商店兑换结束前提醒", padding=8)
-        exchange_box.grid(row=3, column=0, columnspan=3, sticky="ew", pady=4)
-        self.exchange_container = ttk.Frame(exchange_box)
-        self.exchange_container.pack(fill="x")
+        top_bar = ttk.Frame(rules_box)
+        top_bar.grid(row=0, column=0, sticky="ew")
+        top_bar.columnconfigure(0, weight=1)
+        ttk.Label(
+            top_bar,
+            text="为特定活动设置提醒规则，或选择「全部活动」对活动中所有条目生效。",
+            foreground="#555",
+        ).grid(row=0, column=0, sticky="w")
         ttk.Button(
-            exchange_box,
-            text="+ 添加提醒",
-            command=lambda: self._add_row("exchange"),
-        ).pack(anchor="e", pady=(6, 0))
+            top_bar, text="获取活动信息", command=self.on_fetch_activities
+        ).grid(row=0, column=1, sticky="e")
 
-        # SMTP
+        self.rules_container = ttk.Frame(rules_box)
+        self.rules_container.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        ttk.Button(
+            rules_box, text="+ 添加提醒", command=self._add_rule_row
+        ).grid(row=2, column=0, sticky="e", pady=(6, 0))
+
+        # ── SMTP ──
         mail_box = ttk.LabelFrame(self, text="QQ 邮箱 SMTP", padding=8)
-        mail_box.grid(row=4, column=0, columnspan=3, sticky="ew", pady=4)
+        mail_box.grid(row=3, column=0, columnspan=3, sticky="ew", pady=4)
         mail_box.columnconfigure(1, weight=1)
 
         ttk.Label(mail_box, text="QQ 邮箱账号：").grid(row=0, column=0, sticky="w")
@@ -96,9 +111,14 @@ class SettingsApp(ttk.Frame):
         ttk.Label(mail_box, text="SMTP 授权码：").grid(row=1, column=0, sticky="w")
         self.password_entry = ttk.Entry(mail_box, textvariable=self.password_var, show="*")
         self.password_entry.grid(row=1, column=1, sticky="ew", pady=2)
-        ttk.Label(mail_box, textvariable=self.password_status_var).grid(
-            row=1, column=2, sticky="w", padx=6
-        )
+        auth_btn_frame = ttk.Frame(mail_box)
+        auth_btn_frame.grid(row=1, column=2, sticky="w", padx=6)
+        ttk.Label(auth_btn_frame, textvariable=self.password_status_var).pack(side="left")
+        ttk.Button(
+            auth_btn_frame,
+            text="生成授权码",
+            command=lambda: webbrowser.open(QQ_MAIL_SECURITY_URL),
+        ).pack(side="left", padx=6)
 
         ttk.Label(mail_box, text="接收邮箱：").grid(row=2, column=0, sticky="w")
         ttk.Entry(mail_box, textvariable=self.recipient_var).grid(
@@ -111,9 +131,9 @@ class SettingsApp(ttk.Frame):
             foreground="#555",
         ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
-        # 计划任务
+        # ── 计划任务 ──
         task_box = ttk.LabelFrame(self, text="计划任务", padding=8)
-        task_box.grid(row=5, column=0, columnspan=3, sticky="ew", pady=4)
+        task_box.grid(row=4, column=0, columnspan=3, sticky="ew", pady=4)
         self.task_text = tk.Text(task_box, height=4, width=70, wrap="word")
         self.task_text.pack(fill="x")
         self.task_text.configure(state="disabled")
@@ -132,9 +152,9 @@ class SettingsApp(ttk.Frame):
             side="left", padx=2
         )
 
-        # 操作按钮
+        # ── 操作按钮 ──
         btn_row = ttk.Frame(self)
-        btn_row.grid(row=6, column=0, columnspan=3, sticky="ew", pady=8)
+        btn_row.grid(row=5, column=0, columnspan=3, sticky="ew", pady=8)
         ttk.Button(btn_row, text="发送测试邮件", command=self.on_test_mail).pack(
             side="left", padx=2
         )
@@ -146,77 +166,122 @@ class SettingsApp(ttk.Frame):
             side="left", padx=2
         )
 
-        # 日志
+        # ── 日志 ──
         log_box = ttk.LabelFrame(self, text="输出", padding=8)
-        log_box.grid(row=7, column=0, columnspan=3, sticky="nsew", pady=4)
-        self.rowconfigure(7, weight=1)
+        log_box.grid(row=6, column=0, columnspan=3, sticky="nsew", pady=4)
+        self.rowconfigure(6, weight=1)
         self.columnconfigure(0, weight=1)
         self.log_text = tk.Text(log_box, height=12, wrap="word")
         self.log_text.pack(fill="both", expand=True)
 
         status = ttk.Label(self, textvariable=self.status_var, foreground="#333")
-        status.grid(row=8, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        status.grid(row=7, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
-    def _load_offsets(self) -> None:
-        for offset in self.config_data.stage_offsets:
-            self._add_row("stage", offset)
-        for offset in self.config_data.exchange_offsets:
-            self._add_row("exchange", offset)
-        if not self.stage_rows:
-            self._add_row("stage", ReminderOffset(1, "day"))
-        if not self.exchange_rows:
-            self._add_row("exchange", ReminderOffset(1, "day"))
+    # ── 规则行管理 ────────────────────────────────────────────
 
-    def _add_row(self, kind: str, offset: ReminderOffset | None = None) -> None:
-        parent = self.stage_container if kind == "stage" else self.exchange_container
-        rows = self.stage_rows if kind == "stage" else self.exchange_rows
-        row = _OffsetRow(
-            parent,
-            offset or ReminderOffset(1, "day"),
-            on_delete=lambda r, k=kind: self._delete_row(k, r),
+    def _load_rules(self) -> None:
+        for rule in self.config_data.reminder_rules:
+            self._add_rule_row(rule)
+        if not self._rule_rows:
+            self._add_rule_row(
+                ReminderRule(
+                    activity_name="",
+                    reminder_type="stage",
+                    offset=ReminderOffset(1, "day"),
+                )
+            )
+
+    def _add_rule_row(self, rule: ReminderRule | None = None) -> None:
+        if rule is None:
+            rule = ReminderRule(
+                activity_name="",
+                reminder_type="stage",
+                offset=ReminderOffset(1, "day"),
+            )
+        row = _RuleRow(
+            self.rules_container,
+            rule,
+            activity_names=self._activity_names,
+            on_delete=lambda r: self._delete_rule_row(r),
         )
-        row.pack(fill="x", pady=2)
-        rows.append(row)
+        row.pack(fill="x", pady=3)
+        self._rule_rows.append(row)
 
-    def _delete_row(self, kind: str, row: _OffsetRow) -> None:
-        rows = self.stage_rows if kind == "stage" else self.exchange_rows
-        if len(rows) <= 1:
+    def _delete_rule_row(self, row: _RuleRow) -> None:
+        if len(self._rule_rows) <= 1:
             messagebox.showinfo("提示", "至少保留一条提醒规则")
             return
-        rows.remove(row)
+        self._rule_rows.remove(row)
         row.destroy()
+
+    # ── 获取活动信息 ──────────────────────────────────────────
+
+    def on_fetch_activities(self) -> None:
+        self._set_status("正在从 PRTS 获取活动信息…")
+
+        fetched_names: list[str] = []
+
+        def job() -> str:
+            client = PrtsClient()
+            sync = client.fetch_active_activities()
+            nonlocal fetched_names
+            fetched_names = sorted([a.page for a in sync.activities])
+            lines = [f"获取到 {len(fetched_names)} 个活动:"]
+            for n in fetched_names:
+                lines.append(f"  · {n}")
+            if sync.warnings:
+                lines.append("")
+                lines.append("警告:")
+                lines.extend(f"  - {w}" for w in sync.warnings)
+            return "\n".join(lines)
+
+        def done(result: str | Exception) -> None:
+            if isinstance(result, Exception):
+                self._append_log(f"获取活动失败: {result}")
+                self._set_status("获取失败")
+                return
+            self._append_log(result)
+            self._activity_names = ["全部活动"] + fetched_names
+            for row in self._rule_rows:
+                row.refresh_activity_names(self._activity_names)
+            self._set_status(f"已更新活动列表（{len(fetched_names)} 个）")
+
+        self._run_bg(job, done)
+
+    # ── 收集配置 ──────────────────────────────────────────────
 
     def _collect_config(self) -> AppConfig | None:
         try:
-            stage = [r.get_offset() for r in self.stage_rows]
-            exchange = [r.get_offset() for r in self.exchange_rows]
+            rules = [r.get_rule() for r in self._rule_rows]
         except ValueError as exc:
             messagebox.showerror("提醒规则无效", str(exc))
             return None
 
-        # 查重（按小时）
-        def check_dup(items: list[ReminderOffset], label: str) -> bool:
-            seen: set[int] = set()
-            for item in items:
-                if item.hours in seen:
-                    messagebox.showerror("提醒规则无效", f"{label}存在重复提前量")
-                    return False
-                seen.add(item.hours)
-            return True
-
-        if not check_dup(stage, "关卡提醒") or not check_dup(exchange, "兑换提醒"):
-            return None
+        # 查重
+        seen: set[tuple[str, str, int]] = set()
+        for r in rules:
+            key = r.dedup_key
+            if key in seen:
+                type_label = "关卡" if r.reminder_type == "stage" else "商店"
+                name_label = r.activity_name or "全部活动"
+                messagebox.showerror(
+                    "提醒规则无效",
+                    f"「{name_label}」的{type_label}提醒存在重复提前量",
+                )
+                return None
+            seen.add(key)
 
         account = self.account_var.get().strip()
         recipient = self.recipient_var.get().strip() or account
         return AppConfig(
             smtp_account=account,
             recipient=recipient,
-            stage_offsets=stage,
-            exchange_offsets=exchange,
+            reminder_rules=rules,
             smtp_host=self.config_data.smtp_host,
             smtp_port=self.config_data.smtp_port,
         )
+
+    # ── 操作回调 ──────────────────────────────────────────────
 
     def on_save(self) -> None:
         cfg = self._collect_config()
@@ -247,7 +312,6 @@ class SettingsApp(ttk.Frame):
         cfg = self._collect_config()
         if cfg is None:
             return
-        # 允许先临时写内存配置发测试；授权码若输入框有则临时用
         password = self.password_var.get().strip() or None
         if password is None and not has_smtp_password():
             messagebox.showerror("无法发信", "请先填写并保存 SMTP 授权码")
@@ -257,7 +321,6 @@ class SettingsApp(ttk.Frame):
             return
 
         def job() -> str:
-            # 若输入框有新授权码，先写入
             if password:
                 set_smtp_password(password)
             save_config(cfg)
@@ -368,6 +431,8 @@ class SettingsApp(ttk.Frame):
         self.task_text.configure(state="disabled")
         self.password_status_var.set(password_status_text())
 
+    # ── 后台线程 ──────────────────────────────────────────────
+
     def _run_bg(self, job: Callable[[], str], done: Callable[[str | Exception], None]) -> None:
         def worker() -> None:
             try:
@@ -423,38 +488,91 @@ class SettingsApp(ttk.Frame):
         self.status_var.set(text)
 
 
-class _OffsetRow(ttk.Frame):
+# ── 规则行组件 ────────────────────────────────────────────────
+
+
+class _RuleRow(ttk.Frame):
+    """单条提醒规则行：活动名 | 关卡/商店 | 提前量 | 删除。"""
+
     def __init__(
         self,
         master: tk.Misc,
-        offset: ReminderOffset,
-        on_delete: Callable[[_OffsetRow], None],
+        rule: ReminderRule,
+        activity_names: list[str],
+        on_delete: Callable[[_RuleRow], None],
     ) -> None:
         super().__init__(master)
-        self.value_var = tk.StringVar(value=str(offset.value))
-        self.unit_var = tk.StringVar(value="天" if offset.unit == "day" else "小时")
-        ttk.Entry(self, textvariable=self.value_var, width=6).pack(side="left")
+
+        display_name = rule.activity_name or "全部活动"
+        type_label = "关卡" if rule.reminder_type == "stage" else "商店"
+        unit_label = "天" if rule.offset.unit == "day" else "小时"
+
+        self.activity_var = tk.StringVar(value=display_name)
+        self.type_var = tk.StringVar(value=type_label)
+        self.value_var = tk.StringVar(value=str(rule.offset.value))
+        self.unit_var = tk.StringVar(value=unit_label)
+
+        self._combo = ttk.Combobox(
+            self,
+            textvariable=self.activity_var,
+            values=activity_names,
+            width=18,
+        )
+        self._combo.pack(side="left")
+
         ttk.Combobox(
             self,
-            textvariable=self.unit_var,
-            values=["天", "小时"],
+            textvariable=self.type_var,
+            values=REMINDER_TYPE_OPTIONS,
             width=6,
             state="readonly",
         ).pack(side="left", padx=4)
-        ttk.Label(self, text="前提醒").pack(side="left")
+
+        ttk.Label(self, text="结束前").pack(side="left")
+        ttk.Entry(self, textvariable=self.value_var, width=5).pack(side="left", padx=2)
+        ttk.Combobox(
+            self,
+            textvariable=self.unit_var,
+            values=UNIT_OPTIONS,
+            width=6,
+            state="readonly",
+        ).pack(side="left")
+        ttk.Label(self, text="提醒").pack(side="left", padx=2)
+
         ttk.Button(self, text="－", width=3, command=lambda: on_delete(self)).pack(
-            side="right"
+            side="right", padx=2
         )
 
-    def get_offset(self) -> ReminderOffset:
+    def refresh_activity_names(self, names: list[str]) -> None:
+        """更新活动名下拉选项。保留当前选中值不变（如果仍在列表内）。"""
+        current = self.activity_var.get()
+        self._combo["values"] = names
+        if current and current not in names:
+            self.activity_var.set("全部活动")
+
+    def get_rule(self) -> ReminderRule:
         raw = self.value_var.get().strip()
         if not raw.isdigit():
             raise ValueError("提醒数值必须是正整数")
         value = int(raw)
         if value <= 0:
             raise ValueError("提醒数值必须大于 0")
+
         unit: TimeUnit = "day" if self.unit_var.get() == "天" else "hour"
-        return ReminderOffset(value=value, unit=unit)
+        reminder_type = "stage" if self.type_var.get() == "关卡" else "exchange"
+
+        name = self.activity_var.get().strip()
+        if name == "全部活动":
+            name = ""
+
+        return ReminderRule(
+            activity_name=name,
+            reminder_type=reminder_type,
+            offset=ReminderOffset(value=value, unit=unit),
+        )
+
+
+# ── 入口 ──────────────────────────────────────────────────────
 
 
 def run_gui() -> None:

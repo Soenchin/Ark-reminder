@@ -11,6 +11,7 @@ from typing import Any, Literal
 from .paths import CONFIG_PATH, ensure_runtime_dirs
 
 TimeUnit = Literal["hour", "day"]
+ReminderType = Literal["stage", "exchange"]
 
 
 @dataclass(slots=True)
@@ -47,33 +48,67 @@ class ReminderOffset:
 
 
 @dataclass(slots=True)
+class ReminderRule:
+    """单条提醒规则：绑定活动 + 截止类型 + 提前量。
+    
+    activity_name 为空字符串代表"全部活动"。
+    """
+
+    activity_name: str
+    reminder_type: ReminderType = "stage"
+    offset: ReminderOffset = field(default_factory=lambda: ReminderOffset(1, "day"))
+
+    def __post_init__(self) -> None:
+        if self.reminder_type not in ("stage", "exchange"):
+            raise ValueError(f"不支持的类型: {self.reminder_type}")
+        if isinstance(self.offset, dict):
+            self.offset = ReminderOffset.from_dict(self.offset)  # type: ignore[arg-type]
+
+    @property
+    def dedup_key(self) -> tuple[str, str, int]:
+        """去重键：(活动名, 类型, 小时数)。"""
+        return (self.activity_name, self.reminder_type, self.offset.hours)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "activity_name": self.activity_name,
+            "reminder_type": self.reminder_type,
+            "offset": self.offset.to_dict(),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ReminderRule:
+        return cls(
+            activity_name=str(data.get("activity_name") or ""),
+            reminder_type=str(data.get("reminder_type") or "stage"),  # type: ignore[arg-type]
+            offset=ReminderOffset.from_dict(data.get("offset") or {"value": 1, "unit": "day"}),
+        )
+
+
+@dataclass(slots=True)
 class AppConfig:
     """用户可编辑配置。授权码不在这里。"""
 
     smtp_account: str = ""
     recipient: str = ""
-    stage_offsets: list[ReminderOffset] = field(default_factory=list)
-    exchange_offsets: list[ReminderOffset] = field(default_factory=list)
+    reminder_rules: list[ReminderRule] = field(default_factory=list)
     smtp_host: str = "smtp.qq.com"
     smtp_port: int = 465
 
     def __post_init__(self) -> None:
-        self.stage_offsets = _normalize_offsets(self.stage_offsets)
-        self.exchange_offsets = _normalize_offsets(self.exchange_offsets)
+        self.reminder_rules = _normalize_rules(self.reminder_rules)
 
     @classmethod
     def default(cls) -> AppConfig:
         return cls(
-            stage_offsets=[
-                ReminderOffset(3, "day"),
-                ReminderOffset(1, "day"),
-                ReminderOffset(6, "hour"),
-            ],
-            exchange_offsets=[
-                ReminderOffset(3, "day"),
-                ReminderOffset(1, "day"),
-                ReminderOffset(6, "hour"),
-                ReminderOffset(1, "hour"),
+            reminder_rules=[
+                ReminderRule(activity_name="", reminder_type="stage", offset=ReminderOffset(3, "day")),
+                ReminderRule(activity_name="", reminder_type="stage", offset=ReminderOffset(1, "day")),
+                ReminderRule(activity_name="", reminder_type="stage", offset=ReminderOffset(6, "hour")),
+                ReminderRule(activity_name="", reminder_type="exchange", offset=ReminderOffset(3, "day")),
+                ReminderRule(activity_name="", reminder_type="exchange", offset=ReminderOffset(1, "day")),
+                ReminderRule(activity_name="", reminder_type="exchange", offset=ReminderOffset(6, "hour")),
+                ReminderRule(activity_name="", reminder_type="exchange", offset=ReminderOffset(1, "hour")),
             ],
         )
 
@@ -88,7 +123,7 @@ class AppConfig:
             errors.append("QQ 邮箱账号格式看起来不对")
         if not self.effective_recipient():
             errors.append("未配置接收邮箱")
-        if not self.stage_offsets and not self.exchange_offsets:
+        if not self.reminder_rules:
             errors.append("至少需要一条提醒规则")
         return errors
 
@@ -98,44 +133,57 @@ class AppConfig:
             "recipient": self.recipient,
             "smtp_host": self.smtp_host,
             "smtp_port": self.smtp_port,
-            "stage_offsets": [o.to_dict() for o in self.stage_offsets],
-            "exchange_offsets": [o.to_dict() for o in self.exchange_offsets],
+            "reminder_rules": [r.to_dict() for r in self.reminder_rules],
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> AppConfig:
         base = cls.default()
+
+        # 优先读取新格式 reminder_rules；若无则从旧格式 stage_offsets / exchange_offsets 迁移
+        rules_data = data.get("reminder_rules")
+        if rules_data is not None:
+            rules = [ReminderRule.from_dict(r) for r in rules_data]
+        else:
+            rules = []
+            for o in data.get("stage_offsets") or []:
+                rules.append(
+                    ReminderRule(
+                        activity_name="",
+                        reminder_type="stage",
+                        offset=ReminderOffset.from_dict(o),
+                    )
+                )
+            for o in data.get("exchange_offsets") or []:
+                rules.append(
+                    ReminderRule(
+                        activity_name="",
+                        reminder_type="exchange",
+                        offset=ReminderOffset.from_dict(o),
+                    )
+                )
+
         return cls(
             smtp_account=str(data.get("smtp_account") or ""),
             recipient=str(data.get("recipient") or ""),
             smtp_host=str(data.get("smtp_host") or base.smtp_host),
             smtp_port=int(data.get("smtp_port") or base.smtp_port),
-            stage_offsets=[
-                ReminderOffset.from_dict(x)
-                for x in data.get("stage_offsets", [o.to_dict() for o in base.stage_offsets])
-            ],
-            exchange_offsets=[
-                ReminderOffset.from_dict(x)
-                for x in data.get(
-                    "exchange_offsets",
-                    [o.to_dict() for o in base.exchange_offsets],
-                )
-            ],
+            reminder_rules=rules,
         )
 
 
-def _normalize_offsets(items: list[ReminderOffset]) -> list[ReminderOffset]:
-    seen: set[int] = set()
-    out: list[ReminderOffset] = []
-    for item in items:
-        offset = item if isinstance(item, ReminderOffset) else ReminderOffset.from_dict(item)  # type: ignore[arg-type]
-        hours = offset.hours
-        if hours in seen:
+def _normalize_rules(rules: list[ReminderRule]) -> list[ReminderRule]:
+    """去重 + 排序。"""
+    seen: set[tuple[str, str, int]] = set()
+    out: list[ReminderRule] = []
+    for rule in rules:
+        key = rule.dedup_key
+        if key in seen:
             continue
-        seen.add(hours)
-        out.append(offset)
-    # 大提前量在前，便于展示
-    out.sort(key=lambda o: o.hours, reverse=True)
+        seen.add(key)
+        out.append(rule)
+    # 大提前量在前，方便展示
+    out.sort(key=lambda r: (r.activity_name, r.reminder_type, -r.offset.hours))
     return out
 
 
