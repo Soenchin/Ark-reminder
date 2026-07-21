@@ -1,25 +1,24 @@
-@echo off
-chcp 65001 >nul
-setlocal EnableExtensions
-cd /d "%~dp0"
-
-set "PY="
-
-where py >nul 2>nul && set "PY=py -3"
-if not defined PY where python >nul 2>nul && set "PY=python"
-
-if not defined PY (
-    echo æœªæ‰¾åˆ° Pythonï¼Œè¯·å…ˆå®‰è£… Python 3.13+
-    pause
-    exit /b 1
-)
-
-%PY% -c "import arkreminder" >nul 2>nul
-if errorlevel 1 (
-    echo æœªå®‰è£…ï¼Œè¯·å…ˆåŒå‡»è¿è¡Œ "å…ˆè¿è¡Œè¿™ä¸ª.bat"
-    pause
-    exit /b 1
-)
-
-%PY% -m arkreminder gui
-pause
+@echo off
+setlocal EnableExtensions
+cd /d "%~dp0"
+
+set "PY="
+
+where py >nul 2>nul && set "PY=py -3"
+if not defined PY where python >nul 2>nul && set "PY=python"
+
+if not defined PY (
+    echo Î´ÕÒµ½ Python£¬ÇëÏÈ°²×° Python 3.13+
+    pause
+    exit /b 1
+)
+
+%PY% -c "import arkreminder" >nul 2>nul
+if errorlevel 1 (
+    echo Î´°²×°£¬ÇëÏÈË«»÷ÔËĞĞ "ÏÈÔËĞĞÕâ¸ö.bat"
+    pause
+    exit /b 1
+)
+
+%PY% -m arkreminder gui
+pause

@@ -1,9 +1,8 @@
 @echo off
-chcp 65001 >nul
 cd /d "%~dp0"
 
 pip install -e . >nul 2>nul
 if not errorlevel 1 (
-    echo å®‰è£…æˆåŠŸï¼
+    echo °²×°³É¹¦£¡
 )
 pause
