@@ -17,6 +17,8 @@ DeadlineKind = Literal["stage", "exchange"]
 ReminderStatus = Literal["pending", "claimed", "sent", "skipped"]
 
 CLAIM_TTL = timedelta(minutes=30)
+# 强提醒窗口可能在锁屏期间等待很久；给它更长的领取有效期，避免解锁前重复弹窗。
+POPUP_CLAIM_TTL = timedelta(hours=12)
 
 
 @dataclass(slots=True)
@@ -39,6 +41,8 @@ class Reminder:
     claim_token: str | None = None
     claim_channel: str | None = None
     last_delivery_error: str | None = None
+    # 已成功投递的本地渠道，例如 {"mail": "...", "desktop": "..."}。
+    delivered_channels: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -58,6 +62,7 @@ class Reminder:
             "claim_token": self.claim_token,
             "claim_channel": self.claim_channel,
             "last_delivery_error": self.last_delivery_error,
+            "delivered_channels": dict(self.delivered_channels),
         }
 
     @classmethod
@@ -87,6 +92,10 @@ class Reminder:
             claim_token=data.get("claim_token"),
             claim_channel=data.get("claim_channel"),
             last_delivery_error=data.get("last_delivery_error"),
+            delivered_channels={
+                str(channel): str(when)
+                for channel, when in (data.get("delivered_channels") or {}).items()
+            },
         )
 
     def clear_claim(self) -> None:
@@ -111,7 +120,8 @@ class Reminder:
         claimed_at = self.claimed_at
         if claimed_at.tzinfo is None:
             claimed_at = claimed_at.replace(tzinfo=CST)
-        return now - claimed_at.astimezone(CST) >= ttl
+        effective_ttl = POPUP_CLAIM_TTL if self.claim_channel == "desktop-popup" else ttl
+        return now - claimed_at.astimezone(CST) >= effective_ttl
 
 
 @dataclass(slots=True)
@@ -180,15 +190,43 @@ class AppState:
                 recovered += 1
         return recovered
 
+    def release_claim(self, reminder_id: str, error: str | None = None) -> None:
+        """放弃领取，让提醒回到 pending；可保留失败原因供排查。"""
+        rem = self.get_reminder(reminder_id)
+        if rem is not None:
+            rem.status = "pending"
+            rem.clear_claim()
+            rem.last_delivery_error = error
+
+    def mark_channel_delivered(
+        self,
+        reminder_id: str,
+        channel: str,
+        when: datetime | None = None,
+    ) -> None:
+        """记录一个渠道的成功投递；是否完成由服务层按当前启用渠道判定。"""
+        when = when or datetime.now(CST)
+        rem = self.get_reminder(reminder_id)
+        if rem is None:
+            return
+        rem.delivered_channels[channel] = when.isoformat()
+        rem.last_delivery_error = None
+
+    def snooze(self, reminder_id: str, until: datetime) -> None:
+        """将一条待发送提醒推迟到指定时间，保留其他渠道的投递记录。"""
+        rem = self.get_reminder(reminder_id)
+        if rem is not None:
+            rem.send_at = until
+
     def mark_sent(self, reminder_id: str, when: datetime | None = None) -> None:
+        """最终完成提醒，并保留兼容旧邮件调用的 sent 索引。"""
         when = when or datetime.now(CST)
         self.sent[reminder_id] = when.isoformat()
-        for r in self.reminders:
-            if r.id == reminder_id:
-                r.status = "sent"
-                r.sent_at = when
-                r.clear_claim()
-                break
+        rem = self.get_reminder(reminder_id)
+        if rem is not None:
+            rem.status = "sent"
+            rem.sent_at = when
+            rem.clear_claim()
 
     def mark_skipped(self, reminder_id: str, reason: str) -> None:
         for r in self.reminders:

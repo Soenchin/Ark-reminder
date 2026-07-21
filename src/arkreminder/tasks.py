@@ -130,7 +130,7 @@ def reschedule_send_next(when: datetime | None) -> str:
     return _register_once(
         name=TASK_SEND_NEXT,
         when=when,
-        description="Arkreminder 发送下一封到期提醒邮件",
+        description="Arkreminder 发送下一条到期提醒",
         enabled=True,
     )
 
@@ -165,7 +165,7 @@ def _register_send_next_placeholder() -> str:
     _register_once(
         name=TASK_SEND_NEXT,
         when=placeholder,
-        description="Arkreminder 发送下一封到期提醒邮件",
+        description="Arkreminder 发送下一条到期提醒",
         enabled=False,
     )
     return "installed-disabled"

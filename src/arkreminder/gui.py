@@ -17,6 +17,7 @@ from .credentials import (
     set_smtp_password,
 )
 from .mailer import MailError
+from .notifications import send_test_desktop_notification
 from .prts import PrtsClient, PrtsError
 from .service import preview_sync_text, refresh_send_next_task, run_test_mail, sync_from_prts
 from .tasks import (
@@ -50,6 +51,10 @@ class SettingsApp(ttk.Frame):
             value=self.config_data.recipient or self.config_data.smtp_account
         )
         self.password_status_var = tk.StringVar(value=password_status_text())
+        self.mail_enabled_var = tk.BooleanVar(value=self.config_data.mail_enabled)
+        self.desktop_popups_var = tk.BooleanVar(
+            value=self.config_data.desktop_popups_enabled
+        )
         self.status_var = tk.StringVar(value="就绪")
 
         self._rule_rows: list[_RuleRow] = []
@@ -131,9 +136,33 @@ class SettingsApp(ttk.Frame):
             foreground="#555",
         ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
+        # ── 通知方式 ──
+        notification_box = ttk.LabelFrame(self, text="通知方式", padding=8)
+        notification_box.grid(row=4, column=0, columnspan=3, sticky="ew", pady=4)
+        ttk.Checkbutton(
+            notification_box,
+            text="Windows 强提醒弹窗（居中置顶 + 提示音）",
+            variable=self.desktop_popups_var,
+        ).grid(row=0, column=0, sticky="w")
+        ttk.Button(
+            notification_box,
+            text="测试强提醒弹窗",
+            command=self.on_test_desktop_notification,
+        ).grid(row=0, column=1, sticky="e", padx=(10, 0))
+        ttk.Checkbutton(
+            notification_box,
+            text="QQ 邮件提醒（可与强提醒弹窗同时开启）",
+            variable=self.mail_enabled_var,
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        ttk.Label(
+            notification_box,
+            text="锁屏时弹窗会等到解锁后显示；电脑休眠/关机时，邮件可作为兜底。",
+            foreground="#555",
+        ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(4, 0))
+
         # ── 计划任务 ──
         task_box = ttk.LabelFrame(self, text="计划任务", padding=8)
-        task_box.grid(row=4, column=0, columnspan=3, sticky="ew", pady=4)
+        task_box.grid(row=5, column=0, columnspan=3, sticky="ew", pady=4)
         self.task_text = tk.Text(task_box, height=4, width=70, wrap="word")
         self.task_text.pack(fill="x")
         self.task_text.configure(state="disabled")
@@ -154,7 +183,7 @@ class SettingsApp(ttk.Frame):
 
         # ── 操作按钮 ──
         btn_row = ttk.Frame(self)
-        btn_row.grid(row=5, column=0, columnspan=3, sticky="ew", pady=8)
+        btn_row.grid(row=6, column=0, columnspan=3, sticky="ew", pady=8)
         ttk.Button(btn_row, text="发送测试邮件", command=self.on_test_mail).pack(
             side="left", padx=2
         )
@@ -168,14 +197,14 @@ class SettingsApp(ttk.Frame):
 
         # ── 日志 ──
         log_box = ttk.LabelFrame(self, text="输出", padding=8)
-        log_box.grid(row=6, column=0, columnspan=3, sticky="nsew", pady=4)
-        self.rowconfigure(6, weight=1)
+        log_box.grid(row=7, column=0, columnspan=3, sticky="nsew", pady=4)
+        self.rowconfigure(7, weight=1)
         self.columnconfigure(0, weight=1)
         self.log_text = tk.Text(log_box, height=12, wrap="word")
         self.log_text.pack(fill="both", expand=True)
 
         status = ttk.Label(self, textvariable=self.status_var, foreground="#333")
-        status.grid(row=7, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        status.grid(row=8, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
     # ── 规则行管理 ────────────────────────────────────────────
 
@@ -279,6 +308,8 @@ class SettingsApp(ttk.Frame):
             reminder_rules=rules,
             smtp_host=self.config_data.smtp_host,
             smtp_port=self.config_data.smtp_port,
+            mail_enabled=self.mail_enabled_var.get(),
+            desktop_popups_enabled=self.desktop_popups_var.get(),
         )
 
     # ── 操作回调 ──────────────────────────────────────────────
@@ -307,6 +338,17 @@ class SettingsApp(ttk.Frame):
     def _save_sync_job(self) -> str:
         state, stats = sync_from_prts(config=self.config_data)
         return preview_sync_text(state, stats)
+
+    def on_test_desktop_notification(self) -> None:
+        # Tk 窗口必须由 GUI 主线程创建，不能放入 _run_bg。
+        try:
+            send_test_desktop_notification()
+        except DesktopNotificationError as exc:
+            messagebox.showerror("测试强提醒失败", str(exc))
+            self._set_status("强提醒测试失败")
+            return
+        self._append_log("测试强提醒弹窗已关闭")
+        self._set_status("强提醒测试完成")
 
     def on_test_mail(self) -> None:
         cfg = self._collect_config()

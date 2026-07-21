@@ -94,6 +94,9 @@ class AppConfig:
     reminder_rules: list[ReminderRule] = field(default_factory=list)
     smtp_host: str = "smtp.qq.com"
     smtp_port: int = 465
+    # 新安装默认走本地强提醒；旧配置会根据已有邮箱自动保留邮件通道。
+    mail_enabled: bool = False
+    desktop_popups_enabled: bool = True
 
     def __post_init__(self) -> None:
         self.reminder_rules = _normalize_rules(self.reminder_rules)
@@ -133,6 +136,8 @@ class AppConfig:
             "recipient": self.recipient,
             "smtp_host": self.smtp_host,
             "smtp_port": self.smtp_port,
+            "mail_enabled": self.mail_enabled,
+            "desktop_popups_enabled": self.desktop_popups_enabled,
             "reminder_rules": [r.to_dict() for r in self.reminder_rules],
         }
 
@@ -168,6 +173,11 @@ class AppConfig:
             recipient=str(data.get("recipient") or ""),
             smtp_host=str(data.get("smtp_host") or base.smtp_host),
             smtp_port=int(data.get("smtp_port") or base.smtp_port),
+            mail_enabled=bool(data.get("mail_enabled", bool(data.get("smtp_account")))),
+            # 兼容上一个 Toast 版本的配置开关。
+            desktop_popups_enabled=bool(
+                data.get("desktop_popups_enabled", data.get("desktop_notifications_enabled", True))
+            ),
             reminder_rules=rules,
         )
 

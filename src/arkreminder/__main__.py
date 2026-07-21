@@ -19,6 +19,7 @@ from .credentials import (
     set_smtp_password,
 )
 from .mailer import MailError
+from .notifications import DesktopNotificationError, send_test_desktop_notification
 from .prts import PrtsError, format_activities
 from .service import (
     get_status_payload,
@@ -96,6 +97,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("delete-password", help="删除已保存的 SMTP 授权码")
     sub.add_parser("test-mail", help="发送一封测试邮件")
+    sub.add_parser("test-desktop-notification", help="显示一条 Windows 强提醒测试弹窗")
     sub.add_parser("gui", help="打开设置界面")
 
     install = sub.add_parser("install-tasks", help="安装/更新 3 个固定计划任务")
@@ -311,6 +313,16 @@ def cmd_test_mail(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_test_desktop_notification(_: argparse.Namespace) -> int:
+    try:
+        send_test_desktop_notification()
+    except DesktopNotificationError as exc:
+        print(f"测试桌面通知失败: {exc}", file=sys.stderr)
+        return 2
+    print("测试强提醒弹窗已关闭。")
+    return 0
+
+
 def cmd_gui(_: argparse.Namespace) -> int:
     from .gui import run_gui
 
@@ -405,6 +417,7 @@ def main(argv: list[str] | None = None) -> int:
         "set-password": cmd_set_password,
         "delete-password": cmd_delete_password,
         "test-mail": cmd_test_mail,
+        "test-desktop-notification": cmd_test_desktop_notification,
         "gui": cmd_gui,
         "install-tasks": cmd_install_tasks,
         "uninstall-tasks": cmd_uninstall_tasks,
