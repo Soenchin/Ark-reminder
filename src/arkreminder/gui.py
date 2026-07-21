@@ -578,10 +578,46 @@ class _RuleRow(ttk.Frame):
 def run_gui() -> None:
     root = tk.Tk()
     root.title("明日方舟活动邮件提醒")
-    root.minsize(640, 720)
+    root.minsize(500, 400)
+    root.geometry("680x760")
     try:
         root.option_add("*Font", ("Microsoft YaHei UI", 10))
     except tk.TclError:
         pass
-    SettingsApp(root)
+
+    # ── 可滚动画布 ──
+    canvas = tk.Canvas(root, highlightthickness=0)
+    scrollbar = ttk.Scrollbar(root, orient="vertical", command=canvas.yview)
+    canvas.configure(yscrollcommand=scrollbar.set)
+
+    inner = ttk.Frame(canvas)
+
+    def _on_inner_configure(_event: object) -> None:
+        canvas.configure(scrollregion=canvas.bbox("all"))
+
+    inner.bind("<Configure>", _on_inner_configure)
+    canvas.create_window((0, 0), window=inner, anchor="nw", tags="inner")
+
+    def _on_canvas_configure(event: tk.Event) -> None:
+        canvas.itemconfig("inner", width=event.width)
+
+    canvas.bind("<Configure>", _on_canvas_configure)
+
+    # 鼠标滚轮
+    def _on_mousewheel(event: tk.Event) -> None:
+        canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+    def _bind_wheel(_event: object) -> None:
+        canvas.bind_all("<MouseWheel>", _on_mousewheel)
+
+    def _unbind_wheel(_event: object) -> None:
+        canvas.unbind_all("<MouseWheel>")
+
+    canvas.bind("<Enter>", _bind_wheel)
+    canvas.bind("<Leave>", _unbind_wheel)
+
+    canvas.pack(side="left", fill="both", expand=True)
+    scrollbar.pack(side="right", fill="y")
+
+    SettingsApp(inner)
     root.mainloop()
