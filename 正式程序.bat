@@ -15,7 +15,7 @@ if not defined PY (
 
 %PY% -c "import arkreminder" >nul 2>nul
 if errorlevel 1 (
-    echo 未安装，请先双击运行 "1.先运行这个.bat"
+    echo 未安装，请先双击运行 "先运行这个.bat"
     pause
     exit /b 1
 )
