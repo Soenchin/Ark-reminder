@@ -9,7 +9,7 @@
 
 > 明日方舟活动邮件提醒器 — 别再忘领活动奖励了。
 
-独立于 MAA 的本地 Windows 小工具。从 [PRTS Wiki](https://prts.wiki) 同步活动截止时间，按你设定的提醒规则，通过 QQ 邮箱 SMTP 发邮件提醒。
+独立于 MAA 的本地 Windows 小工具。从 [PRTS Wiki](https://prts.wiki) 同步活动截止时间，按你设定的提醒规则，通过 QQ 邮箱 SMTP 发邮件提醒。交流QQ群940358918
 
 ## ✨ 它能干什么
 
